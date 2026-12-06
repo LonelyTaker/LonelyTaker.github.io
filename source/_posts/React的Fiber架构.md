@@ -57,7 +57,13 @@ React 通过**遍历**代替递归的方式结合 Diff 算法和双缓存机制�
 
 - 如果出现更高优先级任务，正在进行中的任务会被中断，没有构建完成的树可能会被舍弃，但由于更新操作保存在 Fiber 节点内部的 `updateQueue` 中，所以更新内容不会丢失。这体现了 Fiber 架构的**优先级调度**特性和**可中断**特性。
 
-  另外，每个 Fiber 节点上保存了 `Lane` 优先级，实际上调度任务的优先级是根据节点优先级计算得到的，调度任务中也会优先渲染高优先级节点。
+- 每个 Fiber 节点上保存了 `lanes` 记录待处理更新的优先级，它的粒度比 Scheduler 更细。当一个更新产生时，React 会根据事件/更新类型计算一个合适的 `lane` ，这个新生成的 `lane` 会被合并到源 Fiber 及其父路径上相关 Fiber 节点的 `lanes` 字段中。
+
+  Reconciler 会选出本次更新的 `renderLanes` ，在随后的渲染阶段，每个 Fiber 节点会基于 `renderLanes` 进行**与运算**，判断是否包含本次需要处理的更新，只有匹配上的节点才会被实际处理。
+
+  >完整链路：
+  >
+  >事件/更新优先级 -> Lane -> 合并到 Fiber/Root -> Reconciler 选出 nextLanes/renderLanes -> 转换为 Scheduler 优先级 -> Scheduler 调度回调 -> 渲染阶段按 renderLanes 处理 Fiber
 
 <br/>
 
@@ -71,3 +77,30 @@ React 通过**遍历**代替递归的方式结合 Diff 算法和双缓存机制�
   - **Mutation**：DOM 插入/更新/删除
 
   - **Layout**：`useLayoutEffect`、`componentDidMount`/`Update`
+
+<br/>
+
+# 补充：Scheduler 和 Reconciler
+
+1. 职责定位
+
+   * Scheduler：宏观的任务调度。它的核心是**优先级排序**，确保高优先级的任务优先获得执行权
+
+   * Reconciler：具体的协调（Reconcile）工作。它的核心是**找出变化**，调用组件的 `render` 方法，执行 Diff 算法，并给需要变更的 Fiber 节点打上副作用标记（如 `Placement`、`Update`）
+
+2. 工作循环
+
+   * Scheduler：运行的是**任务调度循环**
+   * Reconciler：运行的是**Fiber 构造循环**（`workLoop`）
+
+3. 可中断性的实现层级
+
+   * Scheduler：提供**让出主线程的机制**。它通过 `shouldYield` 等机制，在时间切片用尽时，通知 Reconciler 暂停工作，把控制权交还给浏览器。**它决定“何时该暂停”**。
+   * Reconciler：执行**具体的暂停与恢复**。它在 `workLoop` 中配合 `shouldYield()` 检查，真正地停止 Fiber 树的遍历，并在后续被调度时从暂停处恢复。**它负责“如何暂停与继续”**。
+
+4. 依赖关系
+
+   * Scheduler：相对独立，不依赖 Reconciler
+   * Reconciler：**依赖 Scheduler**
+
+总结：Scheduler 是**决策层**，决定了渲染工作的**节奏和顺序**；Reconciler 是**执行层**，决定了渲染工作的**内容和结果**。
